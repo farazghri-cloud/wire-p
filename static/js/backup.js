@@ -94,6 +94,13 @@
   const autoEnabled = $("#schedule-enabled") || $("#auto-enabled");
   const selFreq = $("#freq");
   const inpTime = $("#time");
+  const timeFieldWrap = $("#schedule-time-field");
+  function syncFreqTimeField() {
+    const isInterval = String(selFreq?.value || "").startsWith("every_");
+    if (inpTime) inpTime.disabled = isInterval;
+    if (timeFieldWrap) timeFieldWrap.style.opacity = isInterval ? "0.45" : "";
+  }
+  selFreq?.addEventListener("change", syncFreqTimeField);
   const selTz = $("#tz") || $("#timezone");
   const tzDisplay = $("#tz-display");
   const inpKeep = $("#keep");
@@ -1259,6 +1266,7 @@
         pillAuto.className = "bk-pill " + (sched.enabled ? "ok" : "warn");
       }
       if (selFreq) selFreq.value = sched.freq || "daily";
+      syncFreqTimeField();
       const scheduleTimezone = String(
         sched.timezone || window.WG_PANEL_TIMEZONE || selTz?.value || "UTC"
       ).trim() || "UTC";

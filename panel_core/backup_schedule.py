@@ -1,5 +1,16 @@
 
 
+INTERVAL_MINUTES = {
+    "every_15m": 15,
+    "every_30m": 30,
+    "every_1h": 60,
+    "every_2h": 120,
+    "every_4h": 240,
+    "every_6h": 360,
+    "every_12h": 720,
+}
+
+
 def _next_run(sched: dict) -> str | None:
     if not sched.get("enabled"):
         return None
@@ -17,13 +28,22 @@ def _next_run(sched: dict) -> str | None:
     now_utc = datetime.now(timezone.utc)
     now_local = now_utc.astimezone(tz)
 
+    freq = (sched.get("freq") or "daily").lower()
+
+    if freq in INTERVAL_MINUTES:
+        interval = INTERVAL_MINUTES[freq]
+        total_min = now_local.hour * 60 + now_local.minute
+        next_slot_min = ((total_min // interval) + 1) * interval
+        day_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        cand_local = day_start + timedelta(minutes=next_slot_min)
+        cand_utc = cand_local.astimezone(timezone.utc)
+        return cand_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
+
     hh, mm = (sched.get("time") or "03:00").split(":")
     hh, mm = int(hh), int(mm)
 
     def at_local(base_local, h, m):
         return base_local.replace(hour=h, minute=m, second=0, microsecond=0)
-
-    freq = (sched.get("freq") or "daily").lower()
 
     cand_local = None
 
@@ -160,6 +180,13 @@ def _backup_due_slot(
         sched.get('freq')
         or 'daily'
     ).lower()
+
+    if frequency in INTERVAL_MINUTES:
+        interval = INTERVAL_MINUTES[frequency]
+        total_min = local_time.hour * 60 + local_time.minute
+        if total_min % interval != 0:
+            return None
+        return f"{frequency}:{local_time:%Y-%m-%dT%H:%M}"
 
 
     if frequency == 'custom':

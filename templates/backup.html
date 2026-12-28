@@ -233,8 +233,8 @@
         <div class="bk-body">
           <label class="bk-switch"><input id="schedule-enabled" type="checkbox"><span class="track"></span><span>Enable schedule</span></label>
           <div class="bk-form-grid">
-            <div class="bk-field"><label>Frequency</label><select id="freq"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></div>
-            <div class="bk-field"><label>Run time <span class="bk-field-note">panel local time</span></label><input id="time" type="time" value="03:00"></div>
+            <div class="bk-field"><label>Frequency</label><select id="freq"><option value="every_15m">Every 15 minutes</option><option value="every_30m">Every 30 minutes</option><option value="every_1h">Every 1 hour</option><option value="every_2h">Every 2 hours</option><option value="every_4h">Every 4 hours</option><option value="every_6h">Every 6 hours</option><option value="every_12h">Every 12 hours</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></div>
+            <div class="bk-field" id="schedule-time-field"><label>Run time <span class="bk-field-note">panel local time</span></label><input id="time" type="time" value="03:00"></div>
             <div class="bk-field bk-timezone-field">
               <label>Timezone</label>
               <input id="tz" type="hidden" value="UTC">
