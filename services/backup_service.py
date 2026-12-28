@@ -165,8 +165,9 @@ def bind_services(*,
             tmp.close()
 
             from panel_core.backup_encryption import unwrap_upload, BackupEncryptionError
+            supplied_backup_pw = request.form.get('backup_password') or None
             try:
-                unwrap_upload(tmp.name)
+                unwrap_upload(tmp.name, password=supplied_backup_pw)
             except BackupEncryptionError as exc:
                 return jsonify(ok=False, error='backup_encryption', message=str(exc)), 400
             except zipfile.BadZipFile:

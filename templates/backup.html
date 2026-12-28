@@ -53,20 +53,18 @@
             <label class="bk-switch"><input id="send-telegram" type="checkbox"><span class="track"></span><span>Send copy to Telegram</span></label>
           </div>
           <div class="bk-compact-note bk-small" id="backup-encryption-note" role="status"><i class="fas fa-shield-halved"></i> <span id="backup-encryption-message">{% if backup_encryption == "enabled" %}Encrypted exports enabled (AES-256-GCM). Keep the backup password separately. Older archives may be unencrypted.{% elif backup_encryption == "error" %}Backup password configuration is invalid or missing. Exports are blocked until corrected.{% else %}Exports are unencrypted. Enable backup encryption below. Telegram delivery requires encryption.{% endif %}</span></div>
-          {% if backup_encryption != "enabled" %}
           <details class="bk-offline-guide" id="backup-encryption-setup">
-            <summary><i class="fas fa-lock"></i> Enable backup encryption</summary>
+            <summary id="backup-encryption-summary"><i class="fas fa-lock"></i> {% if backup_encryption == "enabled" %}Change backup password{% else %}Enable backup encryption{% endif %}</summary>
             <form id="backup-encryption-form" autocomplete="off">
-              <p class="bk-small bk-muted">Choose a unique, strong password (at least 16 characters). Save a separate copy before continuing. This protects future exports and enables encrypted Telegram delivery. Existing archives are unchanged.</p>
+              <p class="bk-small bk-muted">Choose a unique, strong password (at least 16 characters). Save a separate copy before continuing. This protects future exports and enables encrypted Telegram delivery. Existing archives keep their original password.</p>
               <div class="bk-field"><label for="backup-encryption-password">Backup password</label><input id="backup-encryption-password" type="password" autocomplete="new-password" minlength="16" maxlength="1024" required></div>
               <div class="bk-field"><label for="backup-encryption-confirm">Confirm backup password</label><input id="backup-encryption-confirm" type="password" autocomplete="new-password" minlength="16" maxlength="1024" required></div>
               <div class="bk-field"><label for="backup-encryption-current">Administrator password</label><input id="backup-encryption-current" type="password" autocomplete="current-password" maxlength="1024" required></div>
-              <div class="bk-action-row"><button class="bk-primary-btn" type="submit" id="backup-encryption-save"><i class="fas fa-lock"></i> Enable encryption</button></div>
+              <div class="bk-action-row"><button class="bk-primary-btn" type="submit" id="backup-encryption-save"><i class="fas fa-lock"></i> {% if backup_encryption == "enabled" %}Update password{% else %}Enable encryption{% endif %}</button></div>
               <p id="backup-encryption-result" class="bk-small" role="status" aria-live="polite"></p>
-              <p class="bk-small bk-muted">Requires HTTPS and server permission to create the password file. Existing password files cannot be overwritten here.</p>
+              <p class="bk-small bk-muted">HTTPS is recommended when configuring passwords. Saved securely to <code>/etc/wgpanel/backup-password</code> (0600).</p>
             </form>
           </details>
-          {% endif %}
           {% if database_backend == 'postgresql' %}
           {% include "backup_offline_restore.html" %}
           {% endif %}
@@ -107,6 +105,15 @@
                 </span>
                 <button id="restore-file-trigger" class="bk-btn" type="button"><i class="fas fa-folder-open"></i> Choose</button>
               </label>
+              <details class="bk-offline-guide" id="restore-backup-password-box">
+                <summary><i class="fas fa-key"></i> Encrypted backup password</summary>
+                <div class="bk-field">
+                  <label for="restore-backup-password">Backup decryption password (optional)</label>
+                  <input id="restore-backup-password" type="password" autocomplete="off" maxlength="1024" placeholder="Enter original backup password to unlock an encrypted ZIP">
+                </div>
+                <div class="bk-action-row"><button id="restore-password-apply" type="button" class="bk-btn"><i class="fas fa-unlock-keyhole"></i> Unlock &amp; inspect</button></div>
+                <p class="bk-small bk-muted">Leave blank to use this server’s configured password file. Enter a password here to unlock and restore an encrypted backup from another server.</p>
+              </details>
               <details class="bk-offline-guide" id="telegram-restore-import">
                 <summary><i class="fas fa-file-import"></i> Open backup from Telegram</summary>
                 <div class="bk-field">

@@ -50,7 +50,7 @@ def validate_password(password):
     return password
 
 
-def initialize_password(password, path=None):
+def initialize_password(password, path=None, overwrite=False):
     password = validate_password(password)
     if b'\r' in password or b'\n' in password or b'\x00' in password:
         raise BackupEncryptionError('Backup passwords cannot contain line breaks or NUL characters.')
@@ -73,7 +73,11 @@ def initialize_password(password, path=None):
             target.write(password)
             target.flush()
             os.fsync(target.fileno())
-        os.link(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+        if overwrite:
+            os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+            created = False
+        else:
+            os.link(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
         os.fsync(directory)
     except FileExistsError:
         raise BackupEncryptionError('A backup password already exists. It will not be overwritten.') from None
@@ -197,9 +201,16 @@ def opened_backup(path, password_loader=configured_password):
             yield plain
 
 
-def unwrap_upload(path):
+def unwrap_upload(path, password=None):
     path = Path(path)
-    with opened_backup(path) as plain:
+    loader = configured_password
+    if password is not None and password != '' and password != b'':
+        raw = password.encode('utf-8') if isinstance(password, str) else password
+        if b'\r' in raw or b'\n' in raw or b'\x00' in raw:
+            raise BackupEncryptionError('Backup passwords cannot contain line breaks or NUL characters.')
+        pw_bytes = validate_password(raw)
+        loader = lambda: pw_bytes
+    with opened_backup(path, password_loader=loader) as plain:
         if plain == path:
             return False
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as target:

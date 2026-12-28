@@ -49,23 +49,26 @@
     const password = $("#backup-encryption-password").value;
     const confirmation = $("#backup-encryption-confirm").value;
     const current = $("#backup-encryption-current").value;
+    const overwrite = $(".backup-shell")?.dataset.backupEncryption === "enabled";
     if (password !== confirmation) { result.textContent = "Backup passwords do not match."; return; }
-    if (location.protocol !== "https:") { result.textContent = "Use HTTPS to configure backup encryption."; return; }
     save.disabled = true;
     result.textContent = "Saving encryption settings…";
     try {
       const headers = csrfHeaders(true);
       delete headers.Authorization;
       delete headers["X-API-KEY"];
-      const response = await fetch("/api/backup/encryption/setup", {method:"POST", headers, body:JSON.stringify({password, confirmation, current}), cache:"no-store", credentials:"same-origin"});
+      const response = await fetch("/api/backup/encryption/setup", {method:"POST", headers, body:JSON.stringify({password, confirmation, current, overwrite}), cache:"no-store", credentials:"same-origin"});
       const data = await response.json();
-      if (!response.ok || !data.ok) throw new Error(data.message || "Could not enable encryption.");
+      if (!response.ok || !data.ok) throw new Error(data.message || "Could not save backup password.");
       $("#backup-encryption-message").textContent = "Encrypted exports enabled (AES-256-GCM). Keep the backup password separately. Older archives may be unencrypted.";
       $(".backup-shell").dataset.backupEncryption = "enabled";
-      $("#backup-encryption-setup").hidden = true;
-      toast.success("Backup encryption enabled.");
+      const summary = $("#backup-encryption-summary");
+      if (summary) summary.innerHTML = '<i class="fas fa-lock"></i> Change backup password';
+      save.innerHTML = '<i class="fas fa-lock"></i> Update password';
+      result.textContent = overwrite ? "Backup password updated." : "Backup encryption enabled.";
+      toast.success(overwrite ? "Backup password updated." : "Backup encryption enabled.");
     } catch (error) {
-      result.textContent = error.message || "Could not enable encryption. Try again.";
+      result.textContent = error.message || "Could not save backup password. Try again.";
     } finally {
       encryptionForm.reset();
       save.disabled = false;
@@ -436,11 +439,21 @@
 
     const fd = new FormData();
     fd.append("file", blob, filename || "backup.zip");
+    const restoreBackupPw = $("#restore-backup-password")?.value || "";
+    if (restoreBackupPw) fd.append("backup_password", restoreBackupPw);
     const headers = csrfHeaders();
     delete headers["Content-Type"];
     const r = await fetch("/api/backup/inspect", { method: "POST", headers, body: fd, credentials: "same-origin" });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.ok) throw new Error(j.message || "Could not inspect backup.");
+    if (!r.ok || !j.ok) {
+      if (j.error === "backup_encryption") {
+        const box = $("#restore-backup-password-box");
+        const input = $("#restore-backup-password");
+        if (box) box.open = true;
+        if (input) setTimeout(() => input.focus(), 50);
+      }
+      throw new Error(j.message || "Could not inspect backup.");
+    }
     if (target === "restore") lastInspect = j;
     renderInspect(j, target);
     return j;
@@ -1919,6 +1932,8 @@
     }
     const fd = new FormData();
     if (password !== null) { fd.append("restore_password",password); fd.append("restore_confirmed","1"); password = null; }
+    const restoreBackupPw = $("#restore-backup-password")?.value || "";
+    if (restoreBackupPw) fd.append("backup_password", restoreBackupPw);
     fd.append("file", blob, filename || "backup.zip");
     fd.append("kind", kind);
     fd.append("restore_wg", restoreWGBox?.checked ? "1" : "0");
@@ -2075,6 +2090,22 @@
     }
   }
 
+  async function reinspectWithPassword() {
+    const file = telegramRestoreFile || (restoreFile?.files && restoreFile.files[0]);
+    if (!file) return toast.info("Choose a backup ZIP first.");
+    lastInspect = null;
+    updateRestoreScope();
+    if (restoreHint) restoreHint.textContent = "Unlocking and inspecting backup contents…";
+    await inspectSelectedBackup(file);
+    if (restoreHint && lastInspect?.ok) {
+      restoreHint.textContent = "Backup unlocked and inspected. Review the summary, then restore.";
+      toast.success("Encrypted backup unlocked.");
+    }
+  }
+  $("#restore-password-apply")?.addEventListener("click", reinspectWithPassword);
+  $("#restore-backup-password")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); reinspectWithPassword(); }
+  });
   $("#telegram-restore-load")?.addEventListener("click", importTelegramArchive);
   restoreTrigger?.addEventListener("click", () => restoreFile?.click());
   restoreFile?.addEventListener("change", async () => {

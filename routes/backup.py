@@ -66,8 +66,6 @@ def build_routes(*,
         from panel_core.backup_encryption import initialize_password, BackupEncryptionError
         from models import AdminAccount
         headers = {'Cache-Control': 'no-store'}
-        if not request.is_secure:
-            return jsonify(ok=False, message='Open the panel over trusted HTTPS to configure backup encryption.'), 403, headers
         try:
             validate_csrf(request.headers.get('X-CSRFToken') or request.headers.get('X-CSRF-Token'))
         except ValidationError:
@@ -78,17 +76,18 @@ def build_routes(*,
         if not isinstance(data, dict):
             return jsonify(ok=False, message='Invalid request.'), 400, headers
         password, confirmation, current = (data.get(key) for key in ('password', 'confirmation', 'current'))
+        overwrite = bool(data.get('overwrite'))
         if not all(isinstance(value, str) and len(value) <= 1024 for value in (password, confirmation, current)) or password != confirmation:
             return jsonify(ok=False, message='Enter matching backup passwords and your administrator password.'), 400, headers
         account = AdminAccount.query.first()
         if not account or not account.verify_pw(current):
             return jsonify(ok=False, message='Administrator password is incorrect.'), 403, headers
         try:
-            initialize_password(password.encode('utf-8'))
+            initialize_password(password.encode('utf-8'), overwrite=overwrite)
         except (BackupEncryptionError, UnicodeError) as exc:
             message = str(exc) if isinstance(exc, BackupEncryptionError) else 'Invalid password encoding.'
             return jsonify(ok=False, message=message), 409, headers
-        current_app.logger.info('Backup encryption initialized by administrator.')
+        current_app.logger.info('Backup encryption %s by administrator.', 'updated' if overwrite else 'initialized')
         return jsonify(ok=True, encryption='enabled'), 200, headers
 
     @login_required
@@ -156,8 +155,9 @@ def build_routes(*,
             tmp.close()
 
             from panel_core.backup_encryption import unwrap_upload, BackupEncryptionError
+            supplied_backup_pw = request.form.get('backup_password') or None
             try:
-                encrypted = unwrap_upload(tmp.name)
+                encrypted = unwrap_upload(tmp.name, password=supplied_backup_pw)
             except BackupEncryptionError as exc:
                 return jsonify(ok=False, error='backup_encryption', message=str(exc)), 400
             except zipfile.BadZipFile:
