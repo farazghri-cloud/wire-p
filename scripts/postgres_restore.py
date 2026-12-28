@@ -168,21 +168,72 @@ def configured_url():
     return url.set(drivername='postgresql+psycopg')
 
 
-def check_keys(archive):
+ENV_ENCRYPTION_KEYS = (
+    'FERNET_KEY', 'FLASK_SECRET_KEY',
+    'WG_RESELLER_ENCRYPTION_KEY', 'WG_RESELLER_PREVIOUS_KEYS', 'WG_RESELLER_LEGACY_SECRET',
+    'WG_BACKUP_ENCRYPTION_KEY', 'WG_BACKUP_PREVIOUS_KEYS',
+)
+
+
+def read_archive_env(archive):
     from dotenv import dotenv_values
     from io import StringIO
+    if 'env/.env' not in archive.namelist():
+        return None
+    return dotenv_values(stream=StringIO(archive.read('env/.env').decode('utf-8')), interpolate=False)
+
+
+def apply_env_keys(archive):
+    from panel_core.backup_integrity import atomic_write
+    from io import BytesIO
+    saved = read_archive_env(archive)
+    if saved is None:
+        return False
+    env_path = ROOT / '.env'
+    lines = env_path.read_text(encoding='utf-8').splitlines() if env_path.is_file() else []
+    out = []
+    seen = set()
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith('#') or '=' not in stripped:
+            out.append(line)
+            continue
+        key = stripped.split('=', 1)[0].strip()
+        if key in ENV_ENCRYPTION_KEYS:
+            seen.add(key)
+            val = saved.get(key)
+            if val:
+                out.append(f'{key}={val}')
+        else:
+            out.append(line)
+    for key in ENV_ENCRYPTION_KEYS:
+        if key not in seen and saved.get(key):
+            out.append(f'{key}={saved[key]}')
+    atomic_write(env_path, BytesIO(('\n'.join(out) + '\n').encode('utf-8')))
+    os.chmod(env_path, 0o600)
+    sync_directory(env_path.parent)
+    return True
+
+
+def check_keys(archive, migrate=False):
+    from dotenv import dotenv_values
     live = dotenv_values(ROOT / '.env', interpolate=False)
     keys = ('FERNET_KEY', 'FLASK_SECRET_KEY', 'WG_RESELLER_ENCRYPTION_KEY', 'WG_RESELLER_PREVIOUS_KEYS', 'WG_RESELLER_LEGACY_SECRET')
     for key in keys[:2]:
         if not live.get(key):
             raise RuntimeError('Existing encryption keys are required.')
-    if 'env/.env' in archive.namelist():
-        saved = dotenv_values(stream=StringIO(archive.read('env/.env').decode()), interpolate=False)
-        if any(saved.get(key) != live.get(key) for key in keys):
-            raise ValueError('Backup encryption keys differ from this installation. Use the manual recovery procedure.')
+    saved = read_archive_env(archive)
+    if saved is not None:
+        if migrate:
+            for key in keys[:2]:
+                if not saved.get(key):
+                    raise ValueError(f'Backup env/.env is missing required key: {key}')
+            return
+        if any((saved.get(key) or '') != (live.get(key) or '') for key in keys):
+            raise ValueError('Backup encryption keys differ from this installation. Enable "Migrate from another server" to adopt keys from this backup.')
 
 
-def validate_source(archive, kind):
+def validate_source(archive, kind, migrate=False):
     from panel_core.backup_integrity import verify_archive, validate_restore_files
     verify_archive(archive)
     validate_restore_files(archive)
@@ -196,7 +247,7 @@ def validate_source(archive, kind):
         raise ValueError('Unsupported managed restore mode.')
     if kind == 'full' and not any(n.startswith('instance/') and not n.endswith('/') for n in archive.namelist()):
         raise ValueError('Full restore requires instance settings in the archive.')
-    check_keys(archive)
+    check_keys(archive, migrate=migrate)
 
 
 def preflight():
@@ -245,7 +296,7 @@ def submission_lock():
         os.close(fd)
 
 
-def enqueue(path, kind, actor, restore_wg=False):
+def enqueue(path, kind, actor, restore_wg=False, migrate=False):
     from scripts import deployment as d
     from panel_core.backup_integrity import atomic_write
     with submission_lock():
@@ -254,7 +305,7 @@ def enqueue(path, kind, actor, restore_wg=False):
         preflight()
         with d.deployment_lock(ROOT):
             with zipfile.ZipFile(path) as archive:
-                validate_source(archive, kind)
+                validate_source(archive, kind, migrate=migrate)
                 if restore_wg:
                     validate_wireguard_scope(archive, kind)
                 size = archive.getinfo(DUMP_MEMBER).file_size
@@ -264,13 +315,14 @@ def enqueue(path, kind, actor, restore_wg=False):
             try:
                 with open(path, 'rb') as stream:
                     atomic_write(job / 'backup.zip', stream)
-                payload = write_status(job, 'queued', 'Restore accepted. Preparing independent maintenance.', kind=kind, restore_wg=restore_wg)
+                payload = write_status(job, 'queued', 'Restore accepted. Preparing independent maintenance.', kind=kind, restore_wg=restore_wg, migrate=migrate)
                 from scripts.startup_upgrade import command
                 command(['systemd-run', '--unit=' + UNIT, '--collect', '--no-block',
                          '--property=Type=exec', '--property=TimeoutStopSec=120',
                          '--property=WorkingDirectory=' + str(ROOT), str(ROOT / 'venv/bin/python'), '-u',
                          str(Path(__file__).resolve()), '--run', job.name, '--kind', kind,
-                         *(['--wireguard'] if restore_wg else [])], timeout=30)
+                         *(['--wireguard'] if restore_wg else []),
+                         *(['--migrate'] if migrate else [])], timeout=30)
                 print('[WG Panel restore] Requested by authenticated administrator ' + re.sub(r'[\r\n]', ' ', str(actor))[:64], flush=True)
                 return payload
             except BaseException:
@@ -507,12 +559,16 @@ def align_staging_schema(url, staged, job, expected, actual, kind):
         schema.unlink(missing_ok=True)
 
 
-def validate_network_and_keys(url, original, restore_wg=False):
+def validate_network_and_keys(url, original, restore_wg=False, migrate=False, archive=None):
     from sqlalchemy import text
     from dotenv import dotenv_values
     from panel_core.encryption_keys import reseller_cipher
     from cryptography.fernet import InvalidToken
     env = dotenv_values(ROOT / '.env', interpolate=False)
+    if migrate and archive is not None:
+        saved = read_archive_env(archive)
+        if saved is not None:
+            env = saved
     cipher = reseller_cipher(env.get('FLASK_SECRET_KEY') or '', env.get('WG_RESELLER_ENCRYPTION_KEY'),
                              env.get('WG_RESELLER_PREVIOUS_KEYS'), env.get('WG_RESELLER_LEGACY_SECRET'))
     old = engine_for(original)
@@ -526,23 +582,24 @@ def validate_network_and_keys(url, original, restore_wg=False):
             current_interfaces, current_peers = inventory(conn)
         with target.connect() as conn:
             restored_interfaces, restored_peers = inventory(conn)
-            if current_interfaces != restored_interfaces:
-                raise RuntimeError('Backup interface identities differ from the current server. Use coordinated manual recovery.')
-            if restore_wg:
-                remote_names = {name for name, identity in current_interfaces.items() if identity[-1] is not None or ':' in name}
-                if {p for p in current_peers if p[0] in remote_names} != {p for p in restored_peers if p[0] in remote_names}:
-                    raise RuntimeError('Remote node customer identities differ. Use coordinated manual recovery.')
-            if not restore_wg:
-                from panel_core.awg_backup import is_awg_path
-                names = [r[0] for r in conn.execute(text('SELECT name,path FROM interface_config WHERE node_id IS NULL')) if is_awg_path(r[0],r[1])]
-                if names:
-                    def awg_peers(connection):
-                        return {tuple(r) for r in connection.execute(text('SELECT i.name,p.public_key,p.address,p.status,p.peer_endpoint,p.persistent_keepalive FROM peer p JOIN interface_config i ON p.iface_id=i.id')) if r[0] in names}
-                    with old.connect() as old_conn:
-                        if awg_peers(old_conn) != awg_peers(conn):
-                            raise RuntimeError('AWG peer records differ. Use a compatible Full backup with network recovery.')
-            if not restore_wg and current_peers - restored_peers:
-                raise RuntimeError('Current customers are absent from the backup. Reconcile their WireGuard access before restoring older database data.')
+            if not migrate:
+                if current_interfaces != restored_interfaces:
+                    raise RuntimeError('Backup interface identities differ from the current server. Enable "Migrate from another server" to restore onto a new server.')
+                if restore_wg:
+                    remote_names = {name for name, identity in current_interfaces.items() if identity[-1] is not None or ':' in name}
+                    if {p for p in current_peers if p[0] in remote_names} != {p for p in restored_peers if p[0] in remote_names}:
+                        raise RuntimeError('Remote node customer identities differ. Use coordinated manual recovery.')
+                if not restore_wg:
+                    from panel_core.awg_backup import is_awg_path
+                    names = [r[0] for r in conn.execute(text('SELECT name,path FROM interface_config WHERE node_id IS NULL')) if is_awg_path(r[0],r[1])]
+                    if names:
+                        def awg_peers(connection):
+                            return {tuple(r) for r in connection.execute(text('SELECT i.name,p.public_key,p.address,p.status,p.peer_endpoint,p.persistent_keepalive FROM peer p JOIN interface_config i ON p.iface_id=i.id')) if r[0] in names}
+                        with old.connect() as old_conn:
+                            if awg_peers(old_conn) != awg_peers(conn):
+                                raise RuntimeError('AWG peer records differ. Use a compatible Full backup with network recovery.')
+                if not restore_wg and current_peers - restored_peers:
+                    raise RuntimeError('Current customers are absent from the backup. Reconcile their WireGuard access before restoring older database data.')
             for query in ("SELECT link_enc FROM rp_account WHERE state!='deleted'", 'SELECT token_enc FROM rp_management_bot WHERE token_enc IS NOT NULL', 'SELECT totp_secret_enc FROM rp_account_security WHERE totp_secret_enc IS NOT NULL'):
                 for value, in conn.execution_options(stream_results=True).execute(text(query)):
                     if not value:
@@ -847,7 +904,36 @@ def migration_lock():
         os.close(fd)
 
 
-def execute(reference, kind, restore_wg=False):
+def apply_migrated_wireguard(archive):
+    from dotenv import dotenv_values
+    from panel_core.backup_integrity import atomic_write, destination
+    from io import BytesIO
+    root = Path(dotenv_values(ROOT / '.env', interpolate=False).get('WIREGUARD_CONF_PATH') or '/etc/wireguard')
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root = root.resolve(strict=True)
+    wan_iface = ''
+    try:
+        route = subprocess.run(['ip', '-4', 'route', 'show', 'default'], capture_output=True, text=True, timeout=10)
+        parts = (route.stdout or '').split()
+        if 'dev' in parts:
+            wan_iface = parts[parts.index('dev') + 1]
+    except Exception:
+        wan_iface = ''
+    members = sorted(n for n in archive.namelist() if re.fullmatch(r'wg/[A-Za-z0-9_=+.-]{1,15}\.conf', n))
+    for member in members:
+        name = Path(member).stem
+        raw = archive.read(member).decode('utf-8', errors='strict')
+        if wan_iface and re.fullmatch(r'[A-Za-z0-9_.:-]{1,32}', wan_iface):
+            raw = re.sub(r'(-o\s+)[A-Za-z0-9_.:-]+', r'\1' + wan_iface, raw)
+        dest = destination(root, name + '.conf')
+        subprocess.run(['systemctl', 'stop', f'wg-quick@{name}'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        atomic_write(dest, BytesIO(raw.encode('utf-8')))
+        os.chmod(dest, 0o600)
+        sync_directory(dest.parent)
+        subprocess.run(['systemctl', 'enable', '--now', f'wg-quick@{name}'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+
+
+def execute(reference, kind, restore_wg=False, migrate=False):
     from scripts import deployment as d, startup_upgrade as s
     from panel_core.backup_integrity import atomic_write
     from panel_core.postgres_backup import postgres_dump
@@ -856,7 +942,7 @@ def execute(reference, kind, restore_wg=False):
     if job.is_symlink() or not job.is_dir():
         raise RuntimeError('Restore request is not queued.')
     queued = read_status(reference)
-    if queued['state'] != 'queued' or bool(queued.get('restore_wg', False)) != restore_wg:
+    if queued['state'] != 'queued' or bool(queued.get('restore_wg', False)) != restore_wg or bool(queued.get('migrate', False)) != migrate:
         raise RuntimeError('Restore request is not queued or its recovery scope differs.')
     deadline = time.monotonic() + 30
     while d.lock_active(ROOT):
@@ -875,7 +961,7 @@ def execute(reference, kind, restore_wg=False):
         try:
             with zipfile.ZipFile(job / 'backup.zip') as archive:
                 write_status(job, 'validating', 'Validating backup and current database schema.', kind=kind)
-                validate_source(archive, kind)
+                validate_source(archive, kind, migrate=migrate)
                 if restore_wg:
                     validate_wireguard_scope(archive, kind)
                 signature, original_oid = check_database(url)
@@ -912,16 +998,16 @@ def execute(reference, kind, restore_wg=False):
                 with postgres_dump(url, timeout=1800) as dump:
                     with open(dump, 'rb') as source:
                         atomic_write(job / 'recovery.dump', source)
-                if restore_wg:
+                if restore_wg and not migrate:
                     validate_network_and_keys(staged, url, True)
                     network_plan = wireguard_plan(job, archive, staged, url, kind)
                 else:
-                    validate_network_and_keys(staged, url)
+                    validate_network_and_keys(staged, url, restore_wg=restore_wg, migrate=migrate, archive=archive)
                 quarantine(staged, url)
                 verify_no_sessions(url, url.database, staging)
-                atomic_write(job / 'recovery.json', BytesIO(json.dumps({'live_database': url.database, 'original_oid': original_oid, 'staging_database': staging, 'staged_oid': staged_oid, 'recovery_database': recovery, 'services': services, 'restore_wg': restore_wg}).encode()))
+                atomic_write(job / 'recovery.json', BytesIO(json.dumps({'live_database': url.database, 'original_oid': original_oid, 'staging_database': staging, 'staged_oid': staged_oid, 'recovery_database': recovery, 'services': services, 'restore_wg': restore_wg, 'migrate': migrate}).encode()))
                 sync_directory(job)
-                if restore_wg:
+                if restore_wg and not migrate:
                     write_status(job, 'wireguard', 'PostgreSQL verified. Restoring local WG/AWG network files before database activation.', kind=kind)
                     network_started = True
                     apply_wireguard(network_plan)
@@ -931,12 +1017,23 @@ def execute(reference, kind, restore_wg=False):
                 if database_oid(url, url.database) != staged_oid or database_oid(url, recovery) != original_oid:
                     raise RuntimeError('Database identity after cutover could not be verified.')
                 apply_settings(archive, selected)
+                keys_adopted = apply_env_keys(archive) if migrate else False
+                if migrate and restore_wg:
+                    write_status(job, 'wireguard', 'Applying migrated WireGuard configs with this server WAN interface.', kind=kind, recovery_database=recovery)
+                    apply_migrated_wireguard(archive)
                 clear_marker(marker)
                 write_status(job, 'restarting', 'Database restored. Starting and checking the original panel services.', kind=kind, recovery_database=recovery)
                 restart_original(services, probe)
+                summary_warn = (
+                    'Cross-server migration completed: encryption keys from the backup were adopted while keeping this server’s database, domain, port and TLS.'
+                    if keys_adopted else
+                    ('Server settings and keys were kept. Compatible local network files were restored. Stopped AWG interfaces remain stopped; review and start them manually.'
+                     if restore_wg else
+                     'Server settings and keys were kept. WireGuard files were not replaced from the archive; normal startup reconciliation may change peer state.')
+                )
                 write_status(job, 'completed', 'Restore completed. Sign in with the restored administrator credentials and review customer and WireGuard state.', kind=kind,
                              recovery_database=recovery, restored={'db': True, 'settings': bool(selected), 'wg': restore_wg, 'awg': bool(restore_wg and any(str(entry[1]).startswith('/opt/wgpanel/amneziawg/interfaces/') for entry in network_plan if isinstance(entry,tuple))), 'node_wg': False},
-                             warnings=['Server settings and keys were kept. Compatible local network files were restored. Stopped AWG interfaces remain stopped; review and start them manually.' if restore_wg else 'Server settings and keys were kept. WireGuard files were not replaced from the archive; normal startup reconciliation may change peer state.', 'Restored unfinished operations were quarantined or cancelled. Review network state before allowing heavy traffic.'])
+                             warnings=[summary_warn, 'Restored unfinished operations were quarantined or cancelled. Review network state before allowing heavy traffic.'])
         except BaseException as exc:
             reason = str(exc) if isinstance(exc, (RuntimeError, ValueError)) else type(exc).__name__
             print('[WG Panel restore] Failure: ' + reason, flush=True)
@@ -970,11 +1067,12 @@ def main():
     parser.add_argument('--run', required=True)
     parser.add_argument('--kind', required=True, choices=('db', 'full'))
     parser.add_argument('--wireguard', action='store_true')
+    parser.add_argument('--migrate', action='store_true')
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error('Root privileges required.')
     try:
-        execute(args.run, args.kind, args.wireguard)
+        execute(args.run, args.kind, args.wireguard, migrate=args.migrate)
         return 0
     except Exception as exc:
         print('[WG Panel restore] Maintenance stopped: ' + (str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__), flush=True)

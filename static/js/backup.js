@@ -1937,6 +1937,7 @@
     fd.append("file", blob, filename || "backup.zip");
     fd.append("kind", kind);
     fd.append("restore_wg", restoreWGBox?.checked ? "1" : "0");
+    fd.append("restore_migrate", $("#restore-migrate")?.checked ? "1" : "0");
     appendServerSettings(fd);
     const headers = csrfHeaders();
     delete headers["Content-Type"];

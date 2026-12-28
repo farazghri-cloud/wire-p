@@ -153,6 +153,12 @@
                 </div>
                 <div id="restore-wg-help" class="bk-small bk-muted">Only restore trusted network files that match this server.</div>
               </div>
+              <div class="bk-network-option">
+                <div class="bk-restore-inline">
+                  <label class="bk-switch"><input id="restore-migrate" type="checkbox" aria-describedby="restore-migrate-help"><span class="track"></span><span>Migrate from another server (adopt backup keys)</span></label>
+                </div>
+                <div id="restore-migrate-help" class="bk-small bk-muted">Enable when restoring a backup taken on a different server. Adopts encryption keys from the backup while keeping this server’s database, domain, port and TLS.</div>
+              </div>
 
               <div class="bk-server-compact">
                 <div class="bk-server-title"><i class="fas fa-server"></i> Server settings</div>

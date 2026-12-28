@@ -278,11 +278,12 @@ def bind_services(*,
                         password = request.form.get('restore_password') or ''
                         if not account or len(password)>1024 or not account.verify_pw(password):
                             return jsonify(ok=False, error='invalid_password', message='Administrator password is incorrect.'), 403
+                        migrate_mode = str(request.form.get('restore_migrate') or '').strip().lower() in ('1', 'true', 'yes', 'on')
                         try:
                             if db.engine.url.set(drivername='postgresql+psycopg') != recovery.configured_url():
                                 raise RuntimeError('Running database configuration differs from .env; review before restoring.')
                             db.session.rollback()
-                            result = recovery.enqueue(tmp.name, kind, actor, restore_wg=restore_wg)
+                            result = recovery.enqueue(tmp.name, kind, actor, restore_wg=restore_wg, migrate=migrate_mode)
                         except ValueError as exc:
                             return jsonify(ok=False, error='invalid_backup', message=str(exc)), 400
                         except (RuntimeError, OSError) as exc:
