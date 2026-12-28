@@ -1366,7 +1366,10 @@
       credentials: "same-origin",
       cache: "no-store",
     });
-    if (!r.ok) throw new Error("Could not create auto backup.");
+    if (!r.ok) {
+      const errBody = await r.json().catch(() => ({}));
+      throw new Error(errBody.message || errBody.error || "Could not create auto backup.");
+    }
 
     if (useLoader) {
       setRunStep("build", "done");
