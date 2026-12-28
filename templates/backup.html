@@ -1,0 +1,395 @@
+{% extends "base.html" %}
+
+{% block preload_flags %}
+{% set use_poppins_regular = true %}
+{% set use_poppins_semibold = true %}
+{% set use_fa_solid = true %}
+{% endblock %}
+
+{% block head_extras %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/backup.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/backup-dark.css') }}">
+{% endblock %}
+{% block final_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/backup-workspace.css', ui='backup-encryption-setup') }}">{% endblock %}
+{% block responsive_extras %}
+{% endblock %}
+
+
+{% block content %}
+<div class="backup-shell bk-reworked" data-database-backend="{{ database_backend|default('') }}" data-backup-encryption="{{ backup_encryption|default('disabled') }}">
+  <div class="bk-top">
+    <div class="bk-title">
+      <h1><i class="fas fa-box-archive"></i> Backup & restore</h1>
+      <p>Download, inspect and recover your panel data.</p>
+    </div>
+    <div class="bk-pills"><span id="status-pill" class="bk-pill muted">Status: Loading</span><span id="next-run-pill" class="bk-pill muted">Next: —</span></div>
+  </div>
+
+  <div id="restore-maintenance-status" class="bk-result" role="status" aria-live="polite" hidden></div>
+
+  <nav class="bk-tabs" aria-label="Backup tabs">
+    <button class="bk-tab active" type="button" data-bk-tab="backup"><i class="fas fa-download"></i> Backup</button>
+    <button class="bk-tab" type="button" data-bk-tab="restore"><i class="fas fa-rotate-left"></i> Restore</button>
+    <button class="bk-tab" type="button" data-bk-tab="auto"><i class="fas fa-clock-rotate-left"></i> Auto-backup</button>
+    <button class="bk-tab" type="button" data-bk-tab="history"><i class="fas fa-list-ul"></i> History</button>
+  </nav>
+
+  <section class="bk-tab-panel active" data-bk-panel="backup">
+    <div class="bk-grid">
+      <div class="bk-card">
+        <div class="bk-head"><div class="ttl"><i class="fas fa-download"></i> Create backup</div><span id="full-last" class="bk-pill muted">Last: —</span></div>
+        <div class="bk-body">
+          <div class="bk-download-grid">
+          <div class="bk-hero bk-download-card">
+            <div><span class="bk-download-symbol"><i class="fas fa-box-archive"></i></span><div class="name">Full backup</div><div class="desc">Database, panel settings and optional WireGuard and AmneziaWG configurations.</div></div>
+            <button id="btn-full" class="bk-primary-btn" type="button"><i class="fas fa-cloud-arrow-down"></i> Download</button>
+          </div>
+          <div class="bk-mini bk-download-card"><div><span class="bk-download-symbol"><i class="fas fa-database"></i></span><div class="name">Database</div><div class="desc">Customers, resellers and purchases.</div><div id="db-last" class="bk-subline">Last: —</div></div><button id="btn-db" class="bk-btn" type="button"><i class="fas fa-download"></i> Download</button></div>
+            <div class="bk-mini bk-download-card"><div><span class="bk-download-symbol"><i class="fas fa-sliders"></i></span><div class="name">Settings</div><div class="desc">Panel configuration files.</div><div id="settings-last" class="bk-subline">Last: —</div></div><button id="btn-settings" class="bk-btn" type="button"><i class="fas fa-download"></i> Download</button></div>
+          </div>
+          <h3 class="bk-option-heading">Download options</h3>
+          <div class="bk-switch-row">
+            <label class="bk-switch"><input id="include-wg" type="checkbox"><span class="track"></span><span>Include WG / AWG configs</span></label>
+            <label class="bk-switch"><input id="send-telegram" type="checkbox"><span class="track"></span><span>Send copy to Telegram</span></label>
+          </div>
+          <div class="bk-compact-note bk-small" id="backup-encryption-note" role="status"><i class="fas fa-shield-halved"></i> <span id="backup-encryption-message">{% if backup_encryption == "enabled" %}Encrypted exports enabled (AES-256-GCM). Keep the backup password separately. Older archives may be unencrypted.{% elif backup_encryption == "error" %}Backup password configuration is invalid or missing. Exports are blocked until corrected.{% else %}Exports are unencrypted. Enable backup encryption below. Telegram delivery requires encryption.{% endif %}</span></div>
+          {% if backup_encryption != "enabled" %}
+          <details class="bk-offline-guide" id="backup-encryption-setup">
+            <summary><i class="fas fa-lock"></i> Enable backup encryption</summary>
+            <form id="backup-encryption-form" autocomplete="off">
+              <p class="bk-small bk-muted">Choose a unique, strong password (at least 16 characters). Save a separate copy before continuing. This protects future exports and enables encrypted Telegram delivery. Existing archives are unchanged.</p>
+              <div class="bk-field"><label for="backup-encryption-password">Backup password</label><input id="backup-encryption-password" type="password" autocomplete="new-password" minlength="16" maxlength="1024" required></div>
+              <div class="bk-field"><label for="backup-encryption-confirm">Confirm backup password</label><input id="backup-encryption-confirm" type="password" autocomplete="new-password" minlength="16" maxlength="1024" required></div>
+              <div class="bk-field"><label for="backup-encryption-current">Administrator password</label><input id="backup-encryption-current" type="password" autocomplete="current-password" maxlength="1024" required></div>
+              <div class="bk-action-row"><button class="bk-primary-btn" type="submit" id="backup-encryption-save"><i class="fas fa-lock"></i> Enable encryption</button></div>
+              <p id="backup-encryption-result" class="bk-small" role="status" aria-live="polite"></p>
+              <p class="bk-small bk-muted">Requires HTTPS and server permission to create the password file. Existing password files cannot be overwritten here.</p>
+            </form>
+          </details>
+          {% endif %}
+          {% if database_backend == 'postgresql' %}
+          {% include "backup_offline_restore.html" %}
+          {% endif %}
+        </div>
+      </div>
+      <aside class="bk-card">
+        <div class="bk-head"><div class="ttl"><i class="fas fa-list-check"></i> Backup contents</div></div>
+        <div class="bk-body">
+          <div id="live-backup-preview" class="bk-preview">
+            <div class="bk-preview-title"><i class="fas fa-magnifying-glass-chart"></i> Downloaded backup contents</div>
+            <div id="live-preview-subtitle" class="bk-small bk-muted">Download an archive to view its contents and integrity information.</div>
+            <div id="live-preview-grid" class="bk-preview-grid empty"></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <section class="bk-tab-panel" data-bk-panel="restore">
+    <div class="bk-restore-shell">
+      <div class="bk-card bk-restore-main">
+        <div class="bk-head">
+          <div class="ttl"><i class="fas fa-rotate-left"></i> Restore backup</div>
+          <span class="bk-pill warn">Review before restore</span>
+        </div>
+        <div class="bk-body bk-restore-flow">
+          {% if database_backend == "postgresql" %}{% include "backup_offline_restore.html" %}{% endif %}
+          <div class="bk-step-card bk-step-upload">
+            <div class="bk-step-mark">1</div>
+            <div class="bk-step-content">
+              <div class="bk-step-title">Choose backup ZIP</div>
+              <label class="bk-upload compact" for="restore-file">
+                <input id="restore-file" type="file" accept=".zip,application/zip">
+                <span class="bk-upload-ico"><i class="fas fa-file-zipper"></i></span>
+                <span>
+                  <span id="restore-file-name" class="bk-upload-name">No file chosen</span>
+                  <span id="restore-file-hint" class="bk-upload-hint">The panel authenticates encrypted archives with the configured backup password, then inspects the ZIP.</span>
+                </span>
+                <button id="restore-file-trigger" class="bk-btn" type="button"><i class="fas fa-folder-open"></i> Choose</button>
+              </label>
+              <details class="bk-offline-guide" id="telegram-restore-import">
+                <summary><i class="fas fa-file-import"></i> Open backup from Telegram</summary>
+                <div class="bk-field">
+                  <label for="telegram-restore-reference">One-time restore reference</label>
+                  <input id="telegram-restore-reference" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="48" placeholder="Paste reference from the Admin Bot">
+                </div>
+                <div class="bk-action-row"><button id="telegram-restore-load" type="button" class="bk-btn"><i class="fas fa-file-import"></i> Load backup</button></div>
+                <p class="bk-small bk-muted">Review the imported archive and confirm the restore below. References expire after 15 minutes and can be opened once.</p>
+              </details>
+            </div>
+          </div>
+
+          <div class="bk-step-card">
+            <div class="bk-step-mark">2</div>
+            <div class="bk-step-content">
+              <div class="bk-step-title-row">
+                <div>
+                  <div class="bk-step-title">Restore options</div>
+                  <div class="bk-small bk-muted">Choose which parts of the archive to recover.</div>
+                </div>
+                <span id="server-settings-pill" class="bk-pill ok">Protected</span>
+              </div>
+
+              <div class="bk-option-strip" aria-label="Restore type">
+                <label class="bk-choice"><input type="radio" name="restore-kind" value="auto" checked><span><strong>Auto</strong><small>Detect</small></span></label>
+                <label class="bk-choice"><input type="radio" name="restore-kind" value="full"><span><strong>Full</strong><small>Database + settings</small></span></label>
+                <label class="bk-choice"><input type="radio" name="restore-kind" value="db"><span><strong>Database</strong><small>Data only</small></span></label>
+                <label class="bk-choice"><input type="radio" name="restore-kind" value="settings"><span><strong>Settings</strong><small>Panel files</small></span></label>
+              </div>
+
+              <div id="restore-scope-notice" class="bk-scope-notice" role="status" aria-live="polite">
+                <i class="fas fa-circle-info" aria-hidden="true"></i><div><strong id="restore-scope-title">Restore scope</strong><p id="restore-scope-text">Database restores include all customer and reseller records. Settings restore does not replace the database.</p></div>
+              </div>
+              <div class="bk-network-option">
+                <div class="bk-restore-inline">
+                  <label class="bk-switch"><input id="restore-wg" type="checkbox" aria-describedby="restore-wg-help"><span class="track"></span><span>Restore WG / AWG configs</span></label>
+                </div>
+                <div id="restore-wg-help" class="bk-small bk-muted">Only restore trusted network files that match this server.</div>
+              </div>
+
+              <div class="bk-server-compact">
+                <div class="bk-server-title"><i class="fas fa-server"></i> Server settings</div>
+                <div class="bk-mode-grid compact">
+                  <label class="bk-mode"><input type="radio" name="server-settings-mode" value="keep" checked><div><strong>Keep current</strong><span>Recommended for this panel.</span></div></label>
+                  <label class="bk-mode"><input type="radio" name="server-settings-mode" value="saved"><div><strong>Use saved</strong><span>Only for same-server restore.</span></div></label>
+                  <label class="bk-mode"><input type="radio" name="server-settings-mode" value="custom"><div><strong>Custom</strong><span>Migration or new server.</span></div></label>
+                </div>
+
+                <div id="saved-server-settings" class="bk-inline-panel" hidden>
+                  <div class="bk-inline-panel-head"><i class="fas fa-circle-info"></i> Saved settings inside selected backup</div>
+                  <div id="saved-server-settings-grid" class="bk-kv-grid"><div class="bk-small bk-muted">Select a backup to preview saved server settings.</div></div>
+                </div>
+
+                <div id="custom-server-settings" class="bk-inline-panel" hidden>
+                  <div class="bk-inline-panel-head"><i class="fas fa-wand-magic-sparkles"></i> Custom settings for this restore</div>
+                  <div class="bk-custom-grid slim">
+                    <div class="bk-field"><label>Panel port</label><input id="custom-panel-port" type="number" min="1" max="65535" placeholder="Tip: panel port, for example 443 or 5081"></div>
+                    <div class="bk-field"><label>Bind</label><input id="custom-panel-bind" placeholder="Tip: bind host, usually 0.0.0.0"></div>
+                    <div class="bk-field"><label>Domain / public IP</label><input id="custom-panel-domain" placeholder="Tip: domain or public IP for this server"></div>
+                    <div class="bk-field"><label>Scheme</label><select id="custom-panel-scheme"><option value="http">HTTP</option><option value="https">HTTPS</option></select></div>
+                    <div class="bk-field"><label>HTTP port</label><input id="custom-http-port" type="number" min="1" max="65535" placeholder="Tip: panel port, for example 443 or 5081"></div>
+                    <div class="bk-field"><label>HTTPS port</label><input id="custom-https-port" type="number" min="1" max="65535" placeholder="Tip: HTTPS port, usually 443"></div>
+                    <div class="bk-field" style="grid-column:1/-1"><label>WireGuard path</label><input id="custom-wg-path" placeholder="Tip: WireGuard config folder"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="bk-step-card bk-step-action">
+            <div class="bk-step-mark">3</div>
+            <div class="bk-step-content">
+              <div class="bk-step-title">Restore</div>
+              <div class="bk-small bk-muted">Review the selected scope and confirm. Managed database restores restart services automatically.</div>
+              <div class="bk-action-row"><button id="btn-restore" class="bk-btn danger" type="button"><i class="fas fa-rotate-left"></i> Restore backup</button></div>
+              <div id="restore-result" class="bk-result"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="bk-card bk-restore-preview-card">
+        <div class="bk-head"><div class="ttl"><i class="fas fa-list-check"></i> Backup contents</div><span id="node-restore-state" class="bk-pill muted">Idle</span></div>
+        <div class="bk-body">
+          <div class="bk-preview clean">
+            <div class="bk-preview-title"><i class="fas fa-magnifying-glass-chart"></i> Inspection summary</div>
+            <div id="restore-preview-subtitle" class="bk-small bk-muted">Select a backup ZIP to see its contents.</div>
+            <div id="restore-preview-grid" class="bk-preview-grid"></div>
+            <div id="restore-file-list" class="bk-file-list"></div>
+          </div>
+
+          <details class="bk-node-details">
+            <summary><i class="fas fa-server"></i> Node restore details</summary>
+            <div id="restore-node-list" class="bk-file-list"></div>
+            <div id="node-status-lines"><div class="bk-node-line warn"><i class="fas fa-circle-info"></i><span>Select a backup to see node status.</span></div></div>
+            <button id="node-guide-toggle" class="bk-btn" type="button"><i class="fas fa-terminal"></i> Show install command</button>
+            <div id="node-command-box" class="bk-command"><p class="bk-small bk-muted">On the node, transfer the reviewed installer, signed ZIP and manifest/signature sidecars. Install the independently verified release public key first. See RELEASE.md.</p><pre id="node-install-command"></pre><div class="bk-command-actions"><button id="copy-node-command" class="bk-btn" type="button"><i class="fas fa-copy"></i> Copy command</button></div></div>
+          </details>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <section class="bk-tab-panel" data-bk-panel="history">
+    <div class="bk-card"><div class="bk-head"><div class="ttl"><i class="fas fa-list-ul"></i> Restore history</div></div><div class="bk-body"><p class="bk-muted" id="bk-history-empty">No managed restore result loaded.</p><div id="bk-history-result" hidden></div><div id="bk-history-list" aria-live="polite"></div><a class="bk-btn" href="{{ url_for('logs_page') }}">Activity logs</a></div></div>
+  </section>
+  <section class="bk-tab-panel" data-bk-panel="auto">
+    <div class="bk-grid">
+      <div class="bk-card">
+        <div class="bk-head"><div class="ttl"><i class="fas fa-clock-rotate-left"></i> Auto-backup</div><span id="schedule-state" class="bk-pill muted">—</span></div>
+        <div class="bk-body">
+          <label class="bk-switch"><input id="schedule-enabled" type="checkbox"><span class="track"></span><span>Enable schedule</span></label>
+          <div class="bk-form-grid">
+            <div class="bk-field"><label>Frequency</label><select id="freq"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></div>
+            <div class="bk-field"><label>Run time <span class="bk-field-note">panel local time</span></label><input id="time" type="time" value="03:00"></div>
+            <div class="bk-field bk-timezone-field">
+              <label>Timezone</label>
+              <input id="tz" type="hidden" value="UTC">
+              <div class="bk-inherited-zone" aria-live="polite">
+                <input id="timezone" type="hidden" value="{{ PANEL_TIMEZONE|default('UTC', true) }}">
+                <span class="bk-inherited-zone__icon"><i class="fas fa-globe"></i></span>
+                <span class="bk-inherited-zone__copy">
+                  <strong id="tz-display">{{ PANEL_TIMEZONE|default('UTC', true) }}</strong>
+                  <small>Inherited from Settings → Panel → Regional</small>
+                </span>
+                <span class="bk-inherited-zone__state"><i class="fas fa-link"></i> Panel regional</span>
+              </div>
+            </div>
+            <div class="bk-field"><label>Keep last</label><input id="keep" type="number" min="1" value="7"></div>
+          </div>
+          <div class="bk-switch-row">
+            <label class="bk-switch">
+              <input id="schedule-include-wg" type="checkbox">
+              <span class="track"></span>
+              <span>Include WG / AWG</span>
+            </label>
+
+            <label class="bk-switch">
+              <input id="schedule-send-telegram" type="checkbox">
+              <span class="track"></span>
+              <span>Send auto backups to Telegram</span>
+            </label>
+          </div>
+<div id="auto-telegram-target-wrap" class="bk-auto-target" hidden>
+            <label for="auto-telegram-admin">Telegram recipient</label>
+            <select id="auto-telegram-admin"><option value="">Loading active Telegram admins…</option></select>
+            <div id="auto-telegram-help" class="bk-small bk-muted">Choose one active, non-muted Telegram admin configured in Settings.</div>
+          </div>
+          <div class="bk-action-row">
+            <button id="save-schedule" class="bk-btn" type="button"><i class="fas fa-floppy-disk"></i> Save</button>
+            <button id="save-run-schedule" class="bk-btn primary" type="button"><i class="fas fa-bolt"></i> Save &amp; run now</button>
+          </div>
+          <div class="bk-small bk-muted">Scheduled archives are stored in <code>instance/backups</code>. Enable Telegram only if you want a copy sent to the selected administrator.</div>
+        </div>
+      </div>
+      <aside class="bk-card">
+        <div class="bk-head"><div class="ttl"><i class="fas fa-folder"></i> Saved auto backups</div></div>
+        <div class="bk-body">
+          <div id="auto-files-list" class="bk-auto-list"><div class="bk-small bk-muted">Loading…</div></div>
+          <div id="auto-inspect-box" class="bk-preview bk-auto-inspect" hidden>
+            <div class="bk-preview-title"><i class="fas fa-magnifying-glass-chart"></i> Auto-backup inspection</div>
+            <div id="auto-inspect-subtitle" class="bk-small bk-muted">Click a saved backup to inspect its contents.</div>
+            <div id="auto-inspect-grid" class="bk-preview-grid"></div>
+            <div id="auto-inspect-files" class="bk-file-list"></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+</div>
+
+
+
+<div id="auto-inspect-modal" class="bk-modal" hidden>
+  <div class="bk-modal-backdrop" data-auto-inspect-close="1"></div>
+  <div class="bk-modal-card bk-inspect-modal-card" role="dialog" aria-modal="true" aria-labelledby="auto-inspect-title">
+    <div class="bk-modal-head">
+      <div>
+        <strong id="auto-inspect-title"><i class="fas fa-magnifying-glass-chart"></i> Inspect automatic backup</strong>
+        <div id="auto-inspect-modal-subtitle" class="bk-small bk-muted">Loading…</div>
+      </div>
+      <button class="bk-close" type="button" data-auto-inspect-close="1" aria-label="Close">&times;</button>
+    </div>
+    <div class="bk-inspect-modal-body">
+      <div id="auto-inspect-modal-grid" class="bk-inspect-modal-grid"></div>
+      <div>
+        <div class="bk-strong bk-small" style="margin-bottom:7px">Included configuration files</div>
+        <div id="auto-inspect-modal-files" class="bk-inspect-modal-files"></div>
+      </div>
+    </div>
+    <div class="bk-modal-actions">
+      <button id="auto-inspect-download" class="bk-btn" type="button"><i class="fas fa-download"></i> Download</button>
+      <button class="bk-btn primary" type="button" data-auto-inspect-close="1">Close</button>
+    </div>
+  </div>
+</div>
+
+<div id="auto-run-loader" class="bk-run-loader" hidden aria-live="polite" aria-busy="true">
+  <div class="bk-run-loader-backdrop"></div>
+  <div class="bk-run-loader-card" role="status">
+    <div class="bk-run-loader-head">
+      <div class="bk-run-loader-orb"><i class="fas fa-circle-notch"></i></div>
+      <div>
+        <div id="auto-run-loader-title" class="bk-run-loader-title">Creating complete backup</div>
+        <div id="auto-run-loader-text" class="bk-run-loader-text">Please keep this page open while local and node data are collected.</div>
+      </div>
+    </div>
+    <div class="bk-run-progress"><span></span></div>
+    <div class="bk-run-steps">
+      <div id="auto-run-step-save" class="bk-run-step"><i class="fas fa-floppy-disk"></i><span>Save schedule</span></div>
+      <div id="auto-run-step-build" class="bk-run-step"><i class="fas fa-box-archive"></i><span>Build local and node backup</span></div>
+      <div id="auto-run-step-telegram" class="bk-run-step"><i class="fab fa-telegram-plane"></i><span>Send to Telegram</span></div>
+      <div id="auto-run-step-refresh" class="bk-run-step"><i class="fas fa-rotate"></i><span>Refresh saved backups</span></div>
+    </div>
+  </div>
+</div>
+
+<div id="restore-confirm" class="bk-modal bk-modal-restore" hidden>
+  <div class="bk-modal-backdrop" data-close="1"></div>
+  <div class="bk-modal-card bk-modal-card-restore" role="dialog" aria-modal="true" aria-labelledby="bk-restore-modal-title">
+    <div class="bk-modal-head bk-modal-head-restore">
+      <div class="bk-modal-title-block">
+        <span class="bk-modal-icon"><i class="fas fa-shield-halved"></i></span>
+        <div>
+          <strong id="bk-restore-modal-title">Confirm restore</strong>
+          <div class="bk-small bk-muted">Review the backup details and confirm maintenance.</div>
+        </div>
+      </div>
+      <button class="bk-close" type="button" data-close="1" aria-label="Close">&times;</button>
+    </div>
+    <div id="bk-modal-body" class="bk-modal-body bk-modal-body-restore"></div>
+    <div class="bk-modal-actions bk-modal-actions-restore">
+      <button class="bk-btn" type="button" data-close="1">Cancel</button>
+      <button id="bk-modal-ok" class="bk-btn danger" type="button">Restore</button>
+    </div>
+  </div>
+</div>
+<dialog id="bk-restore-progress" class="bk-restore-progress" aria-labelledby="bk-restore-progress-title">
+  <div class="bk-restore-progress-head">
+    <span class="bk-restore-progress-icon" aria-hidden="true"><i class="fas fa-database"></i></span>
+    <div><strong id="bk-restore-progress-title">Restoring backup</strong><div class="bk-progress-stage" id="bk-restore-progress-stage">Preparing</div></div>
+  </div>
+  <div class="bk-restore-progress-body">
+    <section id="bk-restore-status-view" class="bk-activity-status">
+      <div id="bk-restore-progress-message" class="bk-restore-progress-message" role="status" aria-live="polite"></div>
+      <div class="bk-restore-progress-track" aria-hidden="true"><span></span></div>
+      <div id="bk-restore-progress-reference" class="bk-restore-progress-reference" hidden></div>
+      <p id="bk-restore-progress-help" class="bk-restore-progress-help"></p>
+      <button id="bk-activity-open" type="button" class="bk-activity-launch" hidden>
+        <span class="bk-activity-symbol"><i class="fas fa-list" aria-hidden="true"></i></span>
+        <span class="bk-activity-label"><strong>Operation log</strong><small id="bk-restore-log-count">0 entries</small></span>
+        <i class="fas fa-chevron-right" aria-hidden="true"></i>
+      </button>
+    </section>
+    <section id="bk-activity-view" class="bk-activity-view" aria-label="Operation log" hidden>
+      <div class="bk-activity-nav">
+        <button id="bk-activity-back" type="button" class="bk-activity-control"><i class="fas fa-arrow-left" aria-hidden="true"></i> Status</button>
+        <strong>Operation log</strong>
+        <button id="bk-restore-log-copy" type="button" class="bk-activity-control"><i class="fas fa-copy" aria-hidden="true"></i> Copy log</button>
+      </div>
+      <div class="bk-activity-tabs" role="group" aria-label="Log view">
+        <button id="bk-activity-stages-tab" type="button" aria-pressed="true">Activity</button>
+        <button id="bk-activity-ssh-tab" type="button" aria-pressed="false">SSH diagnostics</button>
+      </div>
+      <div id="bk-activity-stages" class="bk-activity-content">
+        <div class="bk-activity-caption"><span>Latest first</span><span>Last received stages</span></div>
+        <ol id="bk-restore-log-entries" class="bk-activity-list"></ol>
+      </div>
+      <div id="bk-activity-ssh" class="bk-activity-content" hidden>
+        <p class="bk-activity-note">Run this command on the server for the detailed maintenance journal.</p>
+        <pre id="bk-restore-journal-command" class="bk-activity-command"></pre>
+        <button id="bk-restore-journal-copy" type="button" class="bk-activity-control"><i class="fas fa-copy" aria-hidden="true"></i> Copy command</button>
+      </div>
+    </section>
+  </div>
+  <div class="bk-restore-progress-actions">
+    <button id="bk-restore-progress-close" type="button" class="bk-btn">Hide</button>
+    <button id="bk-restore-progress-retry" type="button" class="bk-btn" hidden>Check status</button>
+    <a id="bk-restore-progress-login" href="{{ url_for('login', next='/backup') }}" class="bk-btn bk-restore-signin" hidden>Sign in to view result</a>
+  </div>
+</dialog>
+{% endblock %}
+
+{% block body_extras %}
+<script defer src="{{ url_for('static', filename='js/backup.js', ui='backup-encryption-setup') }}"></script>
+{% endblock %}
