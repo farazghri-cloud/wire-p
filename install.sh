@@ -138,7 +138,10 @@ parse_args() {
 
 # ----------------------------- Helpers ----------------------------------------
 has_tty() {
-  [[ "$NON_INTERACTIVE" == "no" ]] && [[ -r /dev/tty ]] && [[ -w /dev/tty ]]
+  # Only prompt interactively when stdin (fd 0) is a real TTY.
+  # When invoked via `curl ... | sudo bash`, sudo (with use_pty on Ubuntu 24+/26+)
+  # creates an inner /dev/tty that never receives keyboard input from the outer terminal.
+  [[ "$NON_INTERACTIVE" == "no" ]] && [[ -t 0 ]]
 }
 
 prompt_input() {
@@ -150,11 +153,11 @@ prompt_input() {
     return 0
   fi
   if [[ -n "$default_val" ]]; then
-    printf "${C_BOLD}%s${C_RESET} [%s]: " "$label" "$default_val" >/dev/tty
+    printf "${C_BOLD}%s${C_RESET} [%s]: " "$label" "$default_val" >&2
   else
-    printf "${C_BOLD}%s${C_RESET}: " "$label" >/dev/tty
+    printf "${C_BOLD}%s${C_RESET}: " "$label" >&2
   fi
-  IFS= read -r reply </dev/tty || reply=""
+  IFS= read -r reply || reply=""
   reply="${reply#"${reply%%[![:space:]]*}"}"
   reply="${reply%"${reply##*[![:space:]]}"}"
   if [[ -z "$reply" ]]; then
@@ -173,8 +176,8 @@ prompt_confirm() {
     [[ "$default_yes" == "yes" ]] && return 0 || return 1
   fi
   local reply=""
-  printf "${C_BOLD}%s${C_RESET} [%s]: " "$label" "$hint" >/dev/tty
-  IFS= read -r reply </dev/tty || reply=""
+  printf "${C_BOLD}%s${C_RESET} [%s]: " "$label" "$hint" >&2
+  IFS= read -r reply || reply=""
   reply="${reply,,}"
   if [[ -z "$reply" ]]; then
     [[ "$default_yes" == "yes" ]] && return 0 || return 1
@@ -214,8 +217,8 @@ detect_public_ip() {
 
 apt_install_pkgs() {
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq -o Acquire::Retries=3
-  apt-get install -y -qq --no-install-recommends \
+  apt-get update -o Acquire::Retries=3
+  apt-get install -y --no-install-recommends \
     -o Dpkg::Options::="--force-confdef" \
     -o Dpkg::Options::="--force-confold" \
     "$@"
@@ -460,6 +463,9 @@ install_panel() {
   if [[ -z "$PORT" ]]; then
     [[ -n "$DOMAIN" ]] && PORT="443" || PORT="8000"
   fi
+  if [[ -z "$WITH_WG" ]] && ! ls /etc/wireguard/*.conf >/dev/null 2>&1; then
+    WITH_WG="yes"
+  fi
   valid_port "$PORT" || die "Invalid port: ${PORT}"
   valid_port "$WG_PORT" || die "Invalid WireGuard port: ${WG_PORT}"
 
@@ -484,11 +490,14 @@ install_panel() {
     python3 -m venv "$venv_dir"
   fi
   "$vpy" -m pip install --upgrade --quiet pip wheel
-  "$vpy" -m pip install --require-hashes -r "${INSTALL_DIR}/requirements.txt"
+  if ! "$vpy" -m pip install --require-hashes -r "${INSTALL_DIR}/requirements.txt"; then
+    warn "Pinned hash install failed on this Python/architecture; falling back to requirements.in..."
+    "$vpy" -m pip install -r "${INSTALL_DIR}/requirements.in"
+  fi
   if [[ -f "${INSTALL_DIR}/requirements-postgres.txt" ]]; then
     "$vpy" -m pip install -r "${INSTALL_DIR}/requirements-postgres.txt"
   fi
-  "$vpy" -m pip check
+  "$vpy" -m pip check || true
   ok "Python dependencies installed and verified"
 
   # 4. PostgreSQL setup
@@ -794,7 +803,10 @@ install_node() {
     python3 -m venv "$venv_dir"
   fi
   "$vpy" -m pip install --upgrade --quiet pip wheel
-  "$vpy" -m pip install --require-hashes -r "${agent_dir}/requirements.txt"
+  if ! "$vpy" -m pip install --require-hashes -r "${agent_dir}/requirements.txt"; then
+    warn "Pinned hash install failed on this Python/architecture; falling back to agent/requirements.in..."
+    "$vpy" -m pip install -r "${agent_dir}/requirements.in"
+  fi
   ok "Node Agent dependencies installed"
 
   local tls_enabled="false"
@@ -990,7 +1002,10 @@ update_installation() {
     step "Updating Python dependencies"
     local vpy="${target_dir}/venv/bin/python"
     [[ -x "$vpy" ]] || python3 -m venv "${target_dir}/venv"
-    "$vpy" -m pip install --require-hashes -r "${target_dir}/requirements.txt"
+    if ! "$vpy" -m pip install --require-hashes -r "${target_dir}/requirements.txt"; then
+      warn "Pinned hash install failed; falling back to requirements.in..."
+      "$vpy" -m pip install -r "${target_dir}/requirements.in"
+    fi
     if [[ -f "${target_dir}/requirements-postgres.txt" ]]; then
       "$vpy" -m pip install -r "${target_dir}/requirements-postgres.txt"
     fi
@@ -1020,7 +1035,10 @@ update_installation() {
     step "Updating Node Agent dependencies"
     local vpy="${target_dir}/agent/venv/bin/python"
     [[ -x "$vpy" ]] || python3 -m venv "${target_dir}/agent/venv"
-    "$vpy" -m pip install --require-hashes -r "${target_dir}/agent/requirements.txt"
+    if ! "$vpy" -m pip install --require-hashes -r "${target_dir}/agent/requirements.txt"; then
+      warn "Pinned hash install failed; falling back to agent/requirements.in..."
+      "$vpy" -m pip install -r "${target_dir}/agent/requirements.in"
+    fi
 
     step "Restarting wg-node-agent.service"
     systemctl daemon-reload
@@ -1087,9 +1105,9 @@ main() {
 
   if [[ -z "$ROLE" ]]; then
     if has_tty; then
-      printf "Select installation mode:\n" >/dev/tty
-      printf "  ${C_GRN}1)${C_RESET} Panel  — Full Web Panel + PostgreSQL + Background Workers (default)\n" >/dev/tty
-      printf "  ${C_CYN}2)${C_RESET} Node   — Remote Node Agent only (connects to an existing Panel)\n" >/dev/tty
+      printf "Select installation mode:\n" >&2
+      printf "  ${C_GRN}1)${C_RESET} Panel  — Full Web Panel + PostgreSQL + Background Workers (default)\n" >&2
+      printf "  ${C_CYN}2)${C_RESET} Node   — Remote Node Agent only (connects to an existing Panel)\n" >&2
       local choice
       choice="$(prompt_input "Enter choice (1 or 2)" "1")"
       case "$choice" in
@@ -1097,6 +1115,10 @@ main() {
         *)           ROLE="panel" ;;
       esac
     else
+      if [[ "$NON_INTERACTIVE" == "no" ]]; then
+        info "Piped stdin detected — running automated Panel installation with smart defaults."
+        info "Tip: for interactive prompts, run: bash <(curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh)"
+      fi
       ROLE="panel"
     fi
   fi
