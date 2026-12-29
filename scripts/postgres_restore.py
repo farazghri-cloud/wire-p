@@ -553,7 +553,7 @@ def run_pg_restore(url, dump, section=None):
     if result.returncode:
         err_text = (result.stderr or b'').decode('utf-8', 'replace').strip()
         if 'unrecognized configuration parameter' in err_text or 'transaction_timeout' in err_text:
-            rendered = subprocess.run([pg_restore_bin, '--no-owner', '--no-acl', '--no-tablespaces', *options, str(dump)],
+            rendered = subprocess.run([pg_restore_bin, '--no-owner', '--no-acl', '--no-tablespaces', *options, '-f', '-', str(dump)],
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
             if rendered.returncode == 0 and rendered.stdout:
                 cleaned_sql = _filter_cross_version_sql(rendered.stdout.decode('utf-8', 'strict'))
@@ -563,6 +563,8 @@ def run_pg_restore(url, dump, section=None):
                 if applied.returncode == 0:
                     return
                 err_text = (applied.stderr or b'').decode('utf-8', 'replace').strip()
+            elif rendered.stderr:
+                err_text = (rendered.stderr or b'').decode('utf-8', 'replace').strip()
         stage = 'staging the backup' if section is None else 'rebuilding the staging database (' + section + ')'
         detail = (' Detail: ' + err_text.splitlines()[-1][:240]) if err_text else ''
         raise RuntimeError('pg_restore failed while ' + stage + '; the original database has not been replaced.' + detail)
