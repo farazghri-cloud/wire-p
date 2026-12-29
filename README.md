@@ -20,9 +20,11 @@
 
 <p dir="rtl" align="right"><a href="https://github.com/Azumi67/WG_Panel/releases">مشاهده تغییرات کامل نسخه در Releases</a></p>
 
-<h2 dir="rtl" align="right">نصب سریع تک‌خطی (Ubuntu / Debian)</h2>
+<h2 dir="rtl" align="right">نصب سریع تک‌خطی (Ubuntu 22.04 / 24.04 / 26.04 و Debian)</h2>
 
-<p dir="rtl" align="right">با اجرای همین یک دستور روی سرور مجازی خام (با دسترسی <code dir="ltr">root</code>)، تمام مراحل نصب به‌صورت خودکار انجام می‌شود: نصب پیش‌نیازها و WireGuard، نصب و راه‌اندازی خودکار PostgreSQL با رمز تصادفی امن، ساخت <code dir="ltr">venv</code>، تولید کلیدهای امنیتی <code dir="ltr">.env</code>، تنظیم <code dir="ltr">HTTPS</code> اختیاری با Certbot، راه‌اندازی سرویس پنل و ۴ سرویس پس‌زمینه و ساخت دستور <code dir="ltr">wgpanel</code>.</p>
+<p dir="rtl" align="right">تمام مراحل نصب — شامل پیش‌نیازها، WireGuard، نصب و ساخت خودکار دیتابیس PostgreSQL، کلاینت <code dir="ltr">postgresql-client-18</code> برای سازگاری بکاپ بین نسخه‌های مختلف اوبونتو، محیط مجازی پایتون، تولید کلیدهای امنیتی <code dir="ltr">.env</code>، گواهی SSL (در صورت وارد کردن دامنه)، راه‌اندازی سرویس پنل + ۴ سرویس پس‌زمینه و دستور <code dir="ltr">wgpanel</code> — فقط با <strong>یک دستور</strong> انجام می‌شود.</p>
+
+<h3 dir="rtl" align="right">۱. نصب سریع خودکار با IP (بدون هیچ سؤالی — پورت 8000 + اینترفیس wg0)</h3>
 
 <div dir="ltr" align="left">
 
@@ -32,25 +34,105 @@ curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install
 
 </div>
 
-<p dir="rtl" align="right"><strong>نمونه دستورهای آماده (بدون نیاز به سؤال اضافه):</strong></p>
+<p dir="rtl" align="right">اگر می‌خواهید پورت دلخواه بدهید (مثلاً پورت <code dir="ltr">8080</code>):</p>
 
 <div dir="ltr" align="left">
 
 ```bash
-# نصب سریع پنل روی پورت 8000 + ساخت خودکار اینترفیس wg0:
-curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --panel --port 8000 --with-wg --yes
-
-# نصب پنل با دامنه و HTTPS خودکار (Let's Encrypt):
-curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --panel --domain panel.example.com --email admin@example.com --with-wg --yes
-
-# نصب Node Agent روی سرور نود جداگانه:
-curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --node --yes
-
-# آپدیت ایمن نصب فعلی (با حفظ .env، دیتابیس و کانفیگ‌ها):
-curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --update
+curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --panel --port 8080 --with-wg --yes
 ```
 
 </div>
+
+<h3 dir="rtl" align="right">۲. نصب تک‌خطی با دامنه و HTTPS خودکار (Let's Encrypt)</h3>
+
+<p dir="rtl" align="right">قبل از اجرا، رکورد <code dir="ltr">A</code> دامنه را به IP سرور متصل کنید و پورت‌های <code dir="ltr">80</code> و <code dir="ltr">443</code> را باز بگذارید. سپس <code dir="ltr">panel.example.com</code> و ایمیل خود را جایگزین کنید:</p>
+
+<div dir="ltr" align="left">
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --panel --domain panel.example.com --email admin@example.com --with-wg --yes
+```
+
+</div>
+
+<h3 dir="rtl" align="right">۳. نصب تعاملی (انتخاب مرحله‌به‌مرحله پنل یا نود، دامنه، پورت و وایرگارد)</h3>
+
+<p dir="rtl" align="right">اگر با کاربر <code dir="ltr">root</code> وارد سرور شده‌اید و می‌خواهید اسکریپت گزینه‌ها را از شما بپرسد:</p>
+
+<div dir="ltr" align="left">
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh)
+```
+
+</div>
+
+<h3 dir="rtl" align="right">۴. نصب Node Agent روی سرور نود جداگانه</h3>
+
+<div dir="ltr" align="left">
+
+```bash
+# نصب سریع نود روی پورت 9898 (HTTP):
+curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --node --yes
+
+# نصب نود با دامنه و HTTPS روی پورت 8443:
+curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --node --domain node1.example.com --email admin@example.com --yes
+```
+
+</div>
+
+<h3 dir="rtl" align="right">۵. آپدیت ایمن و مدیریت پس از نصب</h3>
+
+<div dir="ltr" align="left">
+
+```bash
+# آپدیت ایمن به آخرین نسخه (با حفظ کامل .env، دیتابیس، تنظیمات و کانفیگ‌های WireGuard):
+curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --update
+
+# حذف سرویس‌ها (با تأییدیه مرحله‌به‌مرحله):
+bash <(curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh) --uninstall
+
+# منوی مدیریت پنل / نود پس از نصب:
+sudo wgpanel
+sudo wgnode
+```
+
+</div>
+
+<details dir="rtl" align="right">
+<summary dir="rtl" align="right"><strong>جدول فلگ‌های اسکریپت نصب (<code dir="ltr">install.sh</code>)</strong></summary>
+
+<div dir="ltr" align="left">
+
+| Option | Description | Default |
+|---|---|---|
+| `--panel` | Install full Web Panel + PostgreSQL + Workers | Default |
+| `--node` | Install remote Node Agent only (no PostgreSQL) | — |
+| `--domain <DOMAIN>` | Enable automatic HTTPS with Let's Encrypt (Certbot) | — |
+| `--email <EMAIL>` | Email for Let's Encrypt SSL certificate | `admin@<DOMAIN>` |
+| `--port <PORT>` | Panel or Node listen port | `8000` (HTTP) / `443` (HTTPS) / `9898` (Node) |
+| `--with-wg` / `--no-wg` | Create initial `wg0` interface + NAT automatically | Auto on fresh VPS |
+| `--wg-port <PORT>` | UDP port for initial `wg0` interface | `51820` |
+| `--wg-subnet <CIDR>` | IPv4 subnet for initial `wg0` interface | `10.66.66.1/24` |
+| `--no-workers` | Skip the 4 reseller background worker services | Workers enabled |
+| `--update` | Safely update existing Panel or Node from GitHub | — |
+| `--uninstall` | Remove systemd services & launchers (with confirmation) | — |
+| `-y`, `--yes` | Fully unattended installation (accept defaults) | — |
+
+</div>
+
+</details>
+
+<h3 dir="rtl" align="right">امکانات اختصاصی اضافه‌شده در این ریپازیتوری (<bdi dir="ltr">wire-p</bdi>)</h3>
+
+<ul dir="rtl" align="right">
+<li><strong>نصب و آپدیت تک‌خطی کاملاً خودکار</strong> برای پنل و نود روی <bdi dir="ltr">Ubuntu 22.04 / 24.04 / 26.04</bdi> و Debian.</li>
+<li><strong>فیلد مستقیم پسورد بکاپ رمزنگاری‌شده در تب Restore</strong> و امکان تنظیم یا تغییر پسورد بکاپ در تب Backup بدون نیاز به SSH.</li>
+<li><strong>مهاجرت یک‌کلیکی بین دو سرور (<bdi dir="ltr">Migrate from another server</bdi>)</strong>: پذیرش خودکار کلیدهای رمزنگاری بکاپ با حفظ دیتابیس، دامنه و SSL سرور جدید.</li>
+<li><strong>سازگاری خودکار Restore بین نسخه‌های مختلف PostgreSQL</strong> (مثلاً انتقال بکاپ Ubuntu 26 / PG 18 به Ubuntu 24 / PG 16 یا Ubuntu 22 / PG 14).</li>
+<li><strong>بازه‌های کوتاه Auto-backup تلگرام</strong>: هر ۱۵ دقیقه، ۳۰ دقیقه، ۱، ۲، ۴، ۶ و ۱۲ ساعت علاوه بر روزانه، هفتگی و ماهانه.</li>
+</ul>
 
 <p dir="rtl" align="right"><em>مبتنی بر پروژه متن‌باز <a href="https://github.com/Azumi67/WG_Panel">Azumi67/WG_Panel</a> (لایسنس Apache-2.0).</em></p>
 

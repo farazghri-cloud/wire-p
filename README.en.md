@@ -18,29 +18,87 @@ A web-based controller for WireGuard and AmneziaWG, peers, subscriptions, nodes,
 
 [View the complete release notes](https://github.com/Azumi67/WG_Panel/releases).
 
-## One-Line Quick Install (Ubuntu / Debian)
+## One-Line Quick Install (Ubuntu 22.04 / 24.04 / 26.04 & Debian)
 
-Run a single command on a fresh VPS to automatically install all system dependencies, PostgreSQL (with an auto-generated password & `DATABASE_URL`), Python `venv`, `.env` secrets, optional Let's Encrypt HTTPS, optional initial `wg0` WireGuard interface, `wg-panel.service`, all four background worker services, and the `wgpanel` CLI shortcut:
+Run a single command on a fresh VPS to automatically install all system packages, WireGuard, PostgreSQL (with auto-generated credentials), `postgresql-client-18` (for cross-version backup compatibility), Python `venv`, `.env` secrets, optional Let's Encrypt HTTPS, `wg-panel.service`, all four background worker services, and the `wgpanel` CLI shortcut.
+
+### 1. Fully Automatic Install via IP (port 8000 + `wg0`)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash
 ```
 
-**Unattended / Flagged Examples:**
+Custom port example (`8080`):
 
 ```bash
-# Unattended HTTP Panel on port 8000 + automatic wg0 interface:
-curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --panel --port 8000 --with-wg --yes
+curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --panel --port 8080 --with-wg --yes
+```
 
-# Unattended HTTPS Panel with Let's Encrypt:
+### 2. One-Line Install with Domain & Automatic HTTPS (Let's Encrypt)
+
+Point your domain's `A` record to the VPS IP and ensure ports `80` and `443` are open, then replace `panel.example.com` and your email:
+
+```bash
 curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --panel --domain panel.example.com --email admin@example.com --with-wg --yes
+```
 
-# Remote Node Agent only:
+### 3. Interactive Install (prompts for Panel/Node, Domain, Port, WireGuard)
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh)
+```
+
+### 4. Remote Node Agent Install
+
+```bash
+# HTTP Node Agent on port 9898:
 curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --node --yes
 
-# Safe update (preserves .env, database, instance/, and WireGuard configs):
-curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --update
+# HTTPS Node Agent with Let's Encrypt on port 8443:
+curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --node --domain node1.example.com --email admin@example.com --yes
 ```
+
+### 5. Safe Update & Management
+
+```bash
+# Safe update (preserves .env, PostgreSQL database, instance/, and WireGuard configs):
+curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh | sudo bash -s -- --update
+
+# Uninstall services (interactive confirmation):
+bash <(curl -fsSL https://raw.githubusercontent.com/farazghri-cloud/wire-p/main/install.sh) --uninstall
+
+# Open management CLI:
+sudo wgpanel
+sudo wgnode
+```
+
+<details>
+<summary><strong>Installer Flags Reference (<code>install.sh</code>)</strong></summary>
+
+| Option | Description | Default |
+|---|---|---|
+| `--panel` | Install full Web Panel + PostgreSQL + Workers | Default |
+| `--node` | Install remote Node Agent only (no PostgreSQL) | — |
+| `--domain <DOMAIN>` | Enable automatic HTTPS with Let's Encrypt (Certbot) | — |
+| `--email <EMAIL>` | Email for Let's Encrypt SSL certificate | `admin@<DOMAIN>` |
+| `--port <PORT>` | Panel or Node listen port | `8000` (HTTP) / `443` (HTTPS) / `9898` (Node) |
+| `--with-wg` / `--no-wg` | Create initial `wg0` interface + NAT automatically | Auto on fresh VPS |
+| `--wg-port <PORT>` | UDP port for initial `wg0` interface | `51820` |
+| `--wg-subnet <CIDR>` | IPv4 subnet for initial `wg0` interface | `10.66.66.1/24` |
+| `--no-workers` | Skip the 4 reseller background worker services | Workers enabled |
+| `--update` | Safely update existing Panel or Node from GitHub | — |
+| `--uninstall` | Remove systemd services & launchers (with confirmation) | — |
+| `-y`, `--yes` | Fully unattended installation (accept defaults) | — |
+
+</details>
+
+### Extra Enhancements in `wire-p`
+
+- **One-line automated install & safe update** for Panel and Node on Ubuntu 22.04 / 24.04 / 26.04 and Debian.
+- **Inline encrypted backup password** in the Restore tab + set/update server backup password right from the Backup tab without SSH.
+- **One-click cross-server migration (`Migrate from another server`)**: safely adopts backup encryption keys while keeping the new server's database, domain, port, and TLS.
+- **Cross-version PostgreSQL restore** (e.g., Ubuntu 26 / PG 18 backups restoring cleanly onto Ubuntu 24 / PG 16 or Ubuntu 22 / PG 14).
+- **Short auto-backup intervals** for Telegram delivery: every 15 min, 30 min, 1h, 2h, 4h, 6h, 12h in addition to daily/weekly/monthly.
 
 *Based on [Azumi67/WG_Panel](https://github.com/Azumi67/WG_Panel) (Apache-2.0 License).*
 
