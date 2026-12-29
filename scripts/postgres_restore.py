@@ -518,13 +518,54 @@ def data_inventory(url, tables):
         engine.dispose()
 
 
+def newest_pg_bin(tool):
+    base = Path('/usr/lib/postgresql')
+    candidates = []
+    if base.is_dir():
+        for entry in base.iterdir():
+            if entry.is_dir() and entry.name.isdigit():
+                binary = entry / 'bin' / tool
+                if binary.is_file() and os.access(binary, os.X_OK):
+                    candidates.append((int(entry.name), str(binary)))
+    if candidates:
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
+    return tool
+
+
+def _filter_cross_version_sql(sql_text):
+    lines = []
+    for line in sql_text.splitlines(keepends=True):
+        stripped = line.strip()
+        if re.match(r'^SET\s+transaction_timeout\s*=', stripped, re.IGNORECASE):
+            continue
+        if re.match(r'^\\(?:un)?restrict\b', stripped):
+            continue
+        lines.append(line)
+    return ''.join(lines)
+
+
 def run_pg_restore(url, dump, section=None):
+    pg_restore_bin = newest_pg_bin('pg_restore')
     options = [] if section is None else ['--data-only'] if section == 'data' else ['--section=' + section]
-    result = subprocess.run(['pg_restore', '--exit-on-error', '--no-owner', '--no-acl', '--single-transaction', '--no-password', '--no-tablespaces',
+    result = subprocess.run([pg_restore_bin, '--exit-on-error', '--no-owner', '--no-acl', '--single-transaction', '--no-password', '--no-tablespaces',
                              *options, *pg_cli(url), str(dump)], env=pg_env(url), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800)
     if result.returncode:
+        err_text = (result.stderr or b'').decode('utf-8', 'replace').strip()
+        if 'unrecognized configuration parameter' in err_text or 'transaction_timeout' in err_text:
+            rendered = subprocess.run([pg_restore_bin, '--no-owner', '--no-acl', '--no-tablespaces', *options, str(dump)],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+            if rendered.returncode == 0 and rendered.stdout:
+                cleaned_sql = _filter_cross_version_sql(rendered.stdout.decode('utf-8', 'strict'))
+                psql_bin = newest_pg_bin('psql')
+                applied = subprocess.run([psql_bin, '-X', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '--no-password', *pg_cli(url)],
+                                         input=cleaned_sql.encode('utf-8'), env=pg_env(url), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800)
+                if applied.returncode == 0:
+                    return
+                err_text = (applied.stderr or b'').decode('utf-8', 'replace').strip()
         stage = 'staging the backup' if section is None else 'rebuilding the staging database (' + section + ')'
-        raise RuntimeError('pg_restore failed while ' + stage + '; the original database has not been replaced.')
+        detail = (' Detail: ' + err_text.splitlines()[-1][:240]) if err_text else ''
+        raise RuntimeError('pg_restore failed while ' + stage + '; the original database has not been replaced.' + detail)
 
 
 def dump_current_schema(url, path):
@@ -969,8 +1010,12 @@ def execute(reference, kind, restore_wg=False, migrate=False):
                     raise RuntimeError('Restore database names are already in use.')
                 with archive.open(DUMP_MEMBER) as source:
                     atomic_write(job / 'incoming.dump', source)
-                if subprocess.run(['pg_restore', '--list', str(job / 'incoming.dump')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode:
-                    raise RuntimeError('PostgreSQL dump table of contents cannot be read.')
+                listing = subprocess.run([newest_pg_bin('pg_restore'), '--list', str(job / 'incoming.dump')], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+                if listing.returncode:
+                    err_text = (listing.stderr or b'').decode('utf-8', 'replace').strip()
+                    if 'unsupported version' in err_text.lower():
+                        raise RuntimeError('Backup was created by a newer PostgreSQL version (' + err_text.splitlines()[-1][:160] + '). Install postgresql-client-18 on this server and retry.')
+                    raise RuntimeError('PostgreSQL dump table of contents cannot be read.' + ((' ' + err_text.splitlines()[-1][:200]) if err_text else ''))
                 write_status(job, 'staging', 'Restoring backup into a separate database. Existing services remain online.', kind=kind)
                 admin_sql(url, 'CREATE DATABASE ' + sql_ident(staging) + ' OWNER ' + sql_ident(url.username) + ' TEMPLATE template0;')
                 stage_created = True
