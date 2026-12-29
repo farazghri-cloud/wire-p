@@ -533,11 +533,13 @@ def newest_pg_bin(tool):
     return tool
 
 
-def _filter_cross_version_sql(sql_text):
+def _filter_cross_version_sql(sql_text, extra_params=()):
+    skip_params = {'transaction_timeout', *(p.lower() for p in extra_params if p)}
     lines = []
     for line in sql_text.splitlines(keepends=True):
         stripped = line.strip()
-        if re.match(r'^SET\s+transaction_timeout\s*=', stripped, re.IGNORECASE):
+        m = re.match(r'^SET\s+([A-Za-z_][A-Za-z0-9_]*)\s*=', stripped, re.IGNORECASE)
+        if m and m.group(1).lower() in skip_params:
             continue
         if re.match(r'^\\(?:un)?restrict\b', stripped):
             continue
@@ -556,13 +558,20 @@ def run_pg_restore(url, dump, section=None):
             rendered = subprocess.run([pg_restore_bin, '--no-owner', '--no-acl', '--no-tablespaces', *options, '-f', '-', str(dump)],
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
             if rendered.returncode == 0 and rendered.stdout:
-                cleaned_sql = _filter_cross_version_sql(rendered.stdout.decode('utf-8', 'strict'))
+                raw_sql = rendered.stdout.decode('utf-8', 'strict')
                 psql_bin = newest_pg_bin('psql')
-                applied = subprocess.run([psql_bin, '-X', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '--no-password', *pg_cli(url)],
-                                         input=cleaned_sql.encode('utf-8'), env=pg_env(url), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800)
-                if applied.returncode == 0:
-                    return
-                err_text = (applied.stderr or b'').decode('utf-8', 'replace').strip()
+                extra_params = set(re.findall(r'unrecognized configuration parameter "([A-Za-z_][A-Za-z0-9_]*)"', err_text))
+                for _attempt in range(4):
+                    cleaned_sql = _filter_cross_version_sql(raw_sql, extra_params)
+                    applied = subprocess.run([psql_bin, '-X', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '--no-password', *pg_cli(url)],
+                                             input=cleaned_sql.encode('utf-8'), env=pg_env(url), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800)
+                    if applied.returncode == 0:
+                        return
+                    err_text = (applied.stderr or b'').decode('utf-8', 'replace').strip()
+                    newly_found = set(re.findall(r'unrecognized configuration parameter "([A-Za-z_][A-Za-z0-9_]*)"', err_text)) - extra_params
+                    if not newly_found:
+                        break
+                    extra_params |= newly_found
             elif rendered.stderr:
                 err_text = (rendered.stderr or b'').decode('utf-8', 'replace').strip()
         stage = 'staging the backup' if section is None else 'rebuilding the staging database (' + section + ')'

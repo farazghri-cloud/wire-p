@@ -289,6 +289,60 @@ PY
 }
 
 # ----------------------------- PostgreSQL Setup -------------------------------
+ensure_modern_pg_client() {
+  local max_ver=0
+  local d ver
+  if [[ -d /usr/lib/postgresql ]]; then
+    for d in /usr/lib/postgresql/*; do
+      ver="$(basename "$d")"
+      if [[ "$ver" =~ ^[0-9]+$ && -x "${d}/bin/pg_restore" ]]; then
+        if (( ver > max_ver )); then
+          max_ver="$ver"
+        fi
+      fi
+    done
+  fi
+  if (( max_ver == 0 )) && command -v pg_restore >/dev/null 2>&1; then
+    ver="$(pg_restore --version 2>/dev/null | grep -oE '[0-9]+' | head -n1 || echo 0)"
+    if [[ "$ver" =~ ^[0-9]+$ ]]; then
+      max_ver="$ver"
+    fi
+  fi
+  if (( max_ver >= 18 )); then
+    ok "PostgreSQL client tools (v${max_ver}) ready for cross-version backup restore"
+    return 0
+  fi
+
+  step "Installing postgresql-client-18 for cross-version Ubuntu 22/24/26 backup compatibility"
+  if ! command -v apt-get >/dev/null 2>&1; then
+    return 0
+  fi
+  export DEBIAN_FRONTEND=noninteractive
+  if ! apt_install_pkgs postgresql-common ca-certificates curl; then
+    warn "Could not install postgresql-common; continuing with OS default PostgreSQL client (v${max_ver})."
+    return 0
+  fi
+  if [[ ! -f /etc/apt/sources.list.d/pgdg.sources && ! -f /etc/apt/sources.list.d/pgdg.list ]]; then
+    if [[ -x /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh ]]; then
+      if ! /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y; then
+        warn "Could not enable PostgreSQL PGDG repo; continuing with OS default client (v${max_ver})."
+        return 0
+      fi
+    else
+      warn "PGDG helper script not found; continuing with OS default client (v${max_ver})."
+      return 0
+    fi
+  fi
+  if apt-get install -y --no-install-recommends \
+      -o Dpkg::Options::="--force-confdef" \
+      -o Dpkg::Options::="--force-confold" \
+      postgresql-client-18; then
+    ok "postgresql-client-18 installed (supports restoring backups from Ubuntu 22/24/26)"
+  else
+    warn "Could not install postgresql-client-18; continuing with OS default client (v${max_ver})."
+  fi
+}
+
 setup_postgresql() {
   local env_file="$1"
   step "Setting up PostgreSQL database"
@@ -478,6 +532,7 @@ install_panel() {
     wireguard wireguard-tools iptables nftables iproute2 \
     postgresql postgresql-client
   ok "System packages installed"
+  ensure_modern_pg_client
 
   # 2. Clone / update source
   sync_source_repo "$INSTALL_DIR"
@@ -998,6 +1053,7 @@ update_installation() {
     done
 
     sync_source_repo "$target_dir"
+    ensure_modern_pg_client
 
     step "Updating Python dependencies"
     local vpy="${target_dir}/venv/bin/python"
